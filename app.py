@@ -112,7 +112,7 @@ def render_voca_card(day: str, no: int, word: str, meaning: str, hide_mode: str,
         f'<div class="voca-meta"><span>{d_safe} · #{int(no)}</span>{badge}</div>'
         f'<div class="voca-word">{w_safe}</div>'
         f'<div class="voca-meaning">{m_safe}</div>'
-        f"</div>"
+        "</div>"
     )
     st.markdown(card_html, unsafe_allow_html=True)
 
@@ -128,8 +128,13 @@ def render_quiz_card(idx: int, day: str, no: int, mode: str, prompt: str) -> Non
 
 
 def normalize_day_name(day_str: str) -> str:
-    m = re.search(r"(\d+)", str(day_str).strip())
-    return f"DAY {int(m.group(1)):02d}" if m else str(day_str).strip().upper()
+    s = re.sub(r"\s+", " ", str(day_str).strip().upper())
+    m_bonus = re.match(r"^BONUS\s*0?(\d+)(?:\s*[-_]\s*(\d+))?$", s)
+    if m_bonus:
+        part = f"-{int(m_bonus.group(2))}" if m_bonus.group(2) else ""
+        return f"BONUS {int(m_bonus.group(1)):02d}{part}"
+    m = re.search(r"(\d+)", s)
+    return f"DAY {int(m.group(1)):02d}" if m else s
 
 
 def validate_and_normalize_schema(data: Dict[str, Any]) -> Tuple[bool, str, Dict[str, Any]]:
