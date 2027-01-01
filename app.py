@@ -171,7 +171,6 @@ def validate_and_normalize_schema(data: Dict[str, Any]) -> Tuple[bool, str, Dict
                 }
             )
 
-    # 입력 순서 유지 (정렬하지 않음)
     return True, "OK", {"source": source, "days": days_map}
 
 
@@ -216,7 +215,6 @@ def dataframe_to_vocab(df: pd.DataFrame, source: str) -> Dict[str, Any]:
                 "reviewed": bool(row.get("reviewed", False)) if pd.notna(row.get("reviewed")) else False,
             }
         )
-    # 행 순서 유지
     return {"source": source, "days": days}
 
 
@@ -232,7 +230,6 @@ def csv_text_to_vocab(csv_text: str, source: str) -> Tuple[bool, str, Dict[str, 
 
 
 def merge_vocab(base: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
-    """기존 DAY 순서 유지, 새 DAY는 뒤에 추가."""
     result: Dict[str, List[Dict[str, Any]]] = {
         d: [dict(it) for it in items] for d, items in base.get("days", {}).items()
     }
@@ -362,6 +359,25 @@ def mark_reviewed(day: str, idx: int) -> None:
             commit_to_github(vocab, f"Review ok {day} #{items[idx]['no']}")
 
 
+def delete_word_item(day: str, idx: int) -> Tuple[bool, str]:
+    vocab = st.session_state.vocab
+    days = vocab.setdefault("days", {})
+    items = days.get(day, [])
+    if not (0 <= idx < len(items)):
+        return False, "항목을 찾을 수 없습니다."
+
+    removed = items[idx]
+    save_vocab_local(vocab, make_backup=True)
+    items.pop(idx)
+    if not items:
+        days.pop(day, None)
+    save_vocab_local(vocab, make_backup=False)
+
+    if has_github and st.session_state.get("auto_push", False):
+        commit_to_github(vocab, f"Delete {day} {removed.get('word', '')}")
+    return True, "삭제됨"
+
+
 def update_word_item(
     old_day: str,
     old_idx: int,
@@ -448,6 +464,29 @@ def persist_vocab(new_vocab: Dict[str, Any], backup: bool = True, msg: str = "Up
         st.toast(res)
 
 
+def render_edit_popover(container: Any, d: str, idx: int, it: Dict[str, Any]) -> None:
+    with container.popover("수정", use_container_width=True):
+        with st.form(f"edit_form_{d}_{idx}"):
+            ed_day = st.text_input("DAY", value=d)
+            ed_no = st.number_input("번호", min_value=1, value=int(it["no"]), step=1)
+            ed_word = st.text_input("영단어", value=it["word"])
+            ed_meaning = st.text_input("뜻", value=it["meaning"])
+            ed_imp = st.checkbox("중요", value=bool(it.get("important", False)))
+            ed_wrg = st.checkbox("오답", value=bool(it.get("wrong", False)))
+            if st.form_submit_button("저장", type="primary", use_container_width=True):
+                ok, msg = update_word_item(d, idx, ed_day, int(ed_no), ed_word, ed_meaning, ed_imp, ed_wrg)
+                if ok:
+                    st.rerun()
+                else:
+                    st.error(msg)
+        if st.button("삭제", key=f"del_{d}_{idx}", use_container_width=True):
+            ok, msg = delete_word_item(d, idx)
+            if ok:
+                st.rerun()
+            else:
+                st.error(msg)
+
+
 tab_study, tab_quiz, tab_manage = st.tabs(["단어장", "시험", "관리"])
 
 with tab_study:
@@ -486,31 +525,17 @@ with tab_study:
         for d, idx, it, reason in items_view:
             render_voca_card(d, it["no"], it["word"], it["meaning"], hide_mode, reason)
 
+            b1, b2, b3 = st.columns(3)
             if reason:
-                b1, b2, b3 = st.columns(3)
                 if b1.button("그대로", key=f"ok_{d}_{idx}", use_container_width=True):
                     mark_reviewed(d, idx)
                     st.rerun()
-                with b2.popover("수정", use_container_width=True):
-                    with st.form(f"edit_form_{d}_{idx}"):
-                        ed_day = st.text_input("DAY", value=d)
-                        ed_no = st.number_input("번호", min_value=1, value=int(it["no"]), step=1)
-                        ed_word = st.text_input("영단어", value=it["word"])
-                        ed_meaning = st.text_input("뜻", value=it["meaning"])
-                        ed_imp = st.checkbox("중요", value=bool(it.get("important", False)))
-                        ed_wrg = st.checkbox("오답", value=bool(it.get("wrong", False)))
-                        if st.form_submit_button("저장", type="primary", use_container_width=True):
-                            ok, msg = update_word_item(d, idx, ed_day, int(ed_no), ed_word, ed_meaning, ed_imp, ed_wrg)
-                            if ok:
-                                st.rerun()
-                            else:
-                                st.error(msg)
+                render_edit_popover(b2, d, idx, it)
                 star_label = "★ 중요" if it.get("important") else "☆ 중요"
                 if b3.button(star_label, key=f"imp_{d}_{idx}", use_container_width=True):
                     toggle_flag(d, idx, "important")
                     st.rerun()
             else:
-                b1, b2, b3 = st.columns(3)
                 star_label = "★ 중요" if it.get("important") else "☆ 중요"
                 wrong_label = "✕ 오답" if it.get("wrong") else "○ 오답"
                 if b1.button(star_label, key=f"imp_{d}_{idx}", use_container_width=True):
@@ -519,20 +544,7 @@ with tab_study:
                 if b2.button(wrong_label, key=f"wrg_{d}_{idx}", use_container_width=True):
                     toggle_flag(d, idx, "wrong")
                     st.rerun()
-                with b3.popover("수정", use_container_width=True):
-                    with st.form(f"edit_form_{d}_{idx}"):
-                        ed_day = st.text_input("DAY", value=d)
-                        ed_no = st.number_input("번호", min_value=1, value=int(it["no"]), step=1)
-                        ed_word = st.text_input("영단어", value=it["word"])
-                        ed_meaning = st.text_input("뜻", value=it["meaning"])
-                        ed_imp = st.checkbox("중요", value=bool(it.get("important", False)))
-                        ed_wrg = st.checkbox("오답", value=bool(it.get("wrong", False)))
-                        if st.form_submit_button("저장", type="primary", use_container_width=True):
-                            ok, msg = update_word_item(d, idx, ed_day, int(ed_no), ed_word, ed_meaning, ed_imp, ed_wrg)
-                            if ok:
-                                st.rerun()
-                            else:
-                                st.error(msg)
+                render_edit_popover(b3, d, idx, it)
 
 with tab_quiz:
     days_list = list(vocab.get("days", {}).keys())
