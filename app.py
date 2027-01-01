@@ -171,11 +171,8 @@ def validate_and_normalize_schema(data: Dict[str, Any]) -> Tuple[bool, str, Dict
                 }
             )
 
-    sorted_days = {
-        k: sorted(v, key=lambda x: (x["no"], x["word"].lower()))
-        for k, v in sorted(days_map.items())
-    }
-    return True, "OK", {"source": source, "days": sorted_days}
+    # 입력 순서 유지 (정렬하지 않음)
+    return True, "OK", {"source": source, "days": days_map}
 
 
 def vocab_to_dataframe(vocab: Dict[str, Any]) -> pd.DataFrame:
@@ -219,9 +216,8 @@ def dataframe_to_vocab(df: pd.DataFrame, source: str) -> Dict[str, Any]:
                 "reviewed": bool(row.get("reviewed", False)) if pd.notna(row.get("reviewed")) else False,
             }
         )
-    for k in days:
-        days[k] = sorted(days[k], key=lambda x: (x["no"], x["word"].lower()))
-    return {"source": source, "days": dict(sorted(days.items()))}
+    # 행 순서 유지
+    return {"source": source, "days": days}
 
 
 def csv_text_to_vocab(csv_text: str, source: str) -> Tuple[bool, str, Dict[str, Any]]:
@@ -236,11 +232,21 @@ def csv_text_to_vocab(csv_text: str, source: str) -> Tuple[bool, str, Dict[str, 
 
 
 def merge_vocab(base: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
-    result = {"source": incoming.get("source") or base.get("source", "My Vocab"), "days": {}}
-    all_days = sorted(set(base.get("days", {}).keys()) | set(incoming.get("days", {}).keys()))
-    for day in all_days:
-        base_items = [dict(it) for it in base.get("days", {}).get(day, [])]
-        in_items = incoming.get("days", {}).get(day, [])
+    """기존 DAY 순서 유지, 새 DAY는 뒤에 추가."""
+    result: Dict[str, List[Dict[str, Any]]] = {
+        d: [dict(it) for it in items] for d, items in base.get("days", {}).items()
+    }
+
+    for day, in_items in incoming.get("days", {}).items():
+        if day not in result:
+            result[day] = []
+            for it in in_items:
+                copy_it = dict(it)
+                copy_it.setdefault("reviewed", False)
+                result[day].append(copy_it)
+            continue
+
+        base_items = result[day]
         by_word = {it["word"].lower(): i for i, it in enumerate(base_items)}
         by_no = {it["no"]: i for i, it in enumerate(base_items)}
 
@@ -270,14 +276,13 @@ def merge_vocab(base: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any
                     }
                 )
             else:
-                item_copy = dict(new_it)
-                item_copy.setdefault("reviewed", False)
-                base_items.append(item_copy)
+                copy_it = dict(new_it)
+                copy_it.setdefault("reviewed", False)
+                base_items.append(copy_it)
                 by_word[w_key] = len(base_items) - 1
                 by_no[new_it["no"]] = len(base_items) - 1
 
-        result["days"][day] = sorted(base_items, key=lambda x: (x["no"], x["word"].lower()))
-    return result
+    return {"source": incoming.get("source") or base.get("source", "My Vocab"), "days": result}
 
 
 def load_vocab_local() -> Dict[str, Any]:
@@ -394,8 +399,6 @@ def update_word_item(
             "reviewed": True,
         }
     )
-    days[new_day] = sorted(days[new_day], key=lambda x: (x["no"], x["word"].lower()))
-    vocab["days"] = dict(sorted(days.items()))
     save_vocab_local(vocab, make_backup=False)
 
     if has_github and st.session_state.get("auto_push", False):
