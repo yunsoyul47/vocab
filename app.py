@@ -1,4 +1,5 @@
 import base64
+import html
 import io
 import json
 import os
@@ -38,7 +39,6 @@ DEFAULT_DATA = {
     },
 }
 
-# 단어 소문자 -> 뜻에 들어가면 의심할 조각
 SUSPICIOUS_PAIRS: Dict[str, List[str]] = {
     "deliver": ["불만"],
     "invade": ["침례"],
@@ -49,7 +49,6 @@ SUSPICIOUS_PAIRS: Dict[str, List[str]] = {
 
 
 def check_suspicious(word: str, meaning: str) -> str:
-    """이상하면 사유 문자열 반환, 아니면 빈 문자열."""
     w = (word or "").strip().lower()
     m = (meaning or "").strip()
     if not m:
@@ -64,147 +63,68 @@ def check_suspicious(word: str, meaning: str) -> str:
     return ""
 
 
-MOBILE_CSS = """
-<style>
-@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
-
-html, body, [class*="css"] {
-    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-    font-variant-numeric: tabular-nums;
-}
-
-.block-container {
-    max-width: 540px !important;
-    padding-top: 1.1rem !important;
-    padding-bottom: 4.5rem !important;
-    padding-left: 0.9rem !important;
-    padding-right: 0.9rem !important;
-}
-
-header[data-testid="stHeader"] { background: transparent; }
-#MainMenu, footer { visibility: hidden; }
-
-.app-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    margin-bottom: 0.75rem;
-}
-.app-title {
-    font-size: 1.45rem;
-    font-weight: 800;
-    letter-spacing: -0.03em;
-    color: #0f172a;
-    margin: 0;
-}
-.app-sub {
-    font-size: 0.82rem;
-    color: #64748b;
-    font-weight: 600;
-}
-
-.stTabs [data-baseweb="tab-list"] {
-    gap: 6px;
-    background: #f1f5f9;
-    padding: 4px;
-    border-radius: 14px;
-}
-.stTabs [data-baseweb="tab"] {
-    flex: 1;
-    border-radius: 10px;
-    padding: 8px 6px;
-    font-weight: 700;
-    font-size: 0.88rem;
-}
-.stTabs [aria-selected="true"] {
-    background: #ffffff !important;
-    color: #0f172a !important;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
-}
-
-.voca-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 16px;
-    padding: 14px 16px;
-    margin-bottom: 8px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-}
-.voca-card.suspect {
-    background: #fef2f2;
-    border: 1.5px solid #ef4444;
-}
-.voca-meta {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 0.74rem;
-    font-weight: 700;
-    color: #64748b;
-    margin-bottom: 4px;
-}
-.suspect-badge {
-    color: #dc2626;
-    background: #fee2e2;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: 0.7rem;
-}
-.voca-word {
-    font-size: 1.18rem;
-    font-weight: 800;
-    color: #0f172a;
-}
-.voca-meaning {
-    font-size: 0.95rem;
-    color: #334155;
-    margin-top: 2px;
-    line-height: 1.4;
-}
-.masked {
-    color: #94a3b8;
-    letter-spacing: 0.14em;
-    user-select: none;
-}
-
-.quiz-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 18px;
-    padding: 18px 16px;
-    margin-bottom: 12px;
-}
-.quiz-tag {
-    font-size: 0.75rem;
-    font-weight: 700;
-    color: #2563eb;
-    margin-bottom: 6px;
-}
-.quiz-prompt {
-    font-size: 1.35rem;
-    font-weight: 800;
-    color: #0f172a;
-    line-height: 1.35;
-}
-
-.stButton > button, .stFormSubmitButton > button {
-    min-height: 44px;
-    border-radius: 12px;
-    font-weight: 700;
-}
-
-@media (prefers-color-scheme: dark) {
-    .app-title, .voca-word, .quiz-prompt { color: #f8fafc; }
-    .voca-card, .quiz-card { background: #111827; border-color: #1f2937; }
-    .voca-card.suspect { background: #450a0a; border-color: #f87171; }
-    .suspect-badge { color: #fecaca; background: #7f1d1d; }
-    .voca-meaning { color: #cbd5e1; }
-    .stTabs [data-baseweb="tab-list"] { background: #1e293b; }
-    .stTabs [aria-selected="true"] { background: #0f172a !important; color: #f8fafc !important; }
-}
-</style>
-"""
+MOBILE_CSS = (
+    "<style>"
+    "@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');"
+    "html, body, [class*='css'] { font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-variant-numeric: tabular-nums; }"
+    ".block-container { max-width: 540px !important; padding-top: 1.1rem !important; padding-bottom: 4.5rem !important; padding-left: 0.9rem !important; padding-right: 0.9rem !important; }"
+    "header[data-testid='stHeader'] { background: transparent; }"
+    "#MainMenu, footer { visibility: hidden; }"
+    ".app-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 0.75rem; }"
+    ".app-title { font-size: 1.45rem; font-weight: 800; letter-spacing: -0.03em; color: #0f172a; margin: 0; }"
+    ".app-sub { font-size: 0.82rem; color: #64748b; font-weight: 600; }"
+    ".stTabs [data-baseweb='tab-list'] { gap: 6px; background: #f1f5f9; padding: 4px; border-radius: 14px; }"
+    ".stTabs [data-baseweb='tab'] { flex: 1; border-radius: 10px; padding: 8px 6px; font-weight: 700; font-size: 0.88rem; }"
+    ".stTabs [aria-selected='true'] { background: #ffffff !important; color: #0f172a !important; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08); }"
+    ".voca-card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 14px 16px; margin-bottom: 8px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }"
+    ".voca-card.suspect { background: #fef2f2; border: 1.5px solid #ef4444; }"
+    ".voca-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; white-space: nowrap; font-size: 0.74rem; font-weight: 700; color: #64748b; margin-bottom: 4px; }"
+    ".suspect-badge { color: #dc2626; background: #fee2e2; padding: 2px 8px; border-radius: 999px; font-size: 0.7rem; }"
+    ".voca-word { font-size: 1.18rem; font-weight: 800; color: #0f172a; }"
+    ".voca-meaning { font-size: 0.95rem; color: #334155; margin-top: 2px; line-height: 1.4; }"
+    ".masked { color: #94a3b8; letter-spacing: 0.14em; user-select: none; }"
+    ".quiz-card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 18px; padding: 18px 16px; margin-bottom: 12px; }"
+    ".quiz-tag { font-size: 0.75rem; font-weight: 700; color: #2563eb; margin-bottom: 6px; }"
+    ".quiz-prompt { font-size: 1.35rem; font-weight: 800; color: #0f172a; line-height: 1.35; }"
+    ".stButton > button, .stFormSubmitButton > button { min-height: 44px; border-radius: 12px; font-weight: 700; }"
+    "@media (prefers-color-scheme: dark) {"
+    "  .app-title, .voca-word, .quiz-prompt { color: #f8fafc; }"
+    "  .voca-card, .quiz-card { background: #111827; border-color: #1f2937; }"
+    "  .voca-card.suspect { background: #450a0a; border-color: #f87171; }"
+    "  .suspect-badge { color: #fecaca; background: #7f1d1d; }"
+    "  .voca-meaning { color: #cbd5e1; }"
+    "  .stTabs [data-baseweb='tab-list'] { background: #1e293b; }"
+    "  .stTabs [aria-selected='true'] { background: #0f172a !important; color: #f8fafc !important; }"
+    "}"
+    "</style>"
+)
 st.markdown(MOBILE_CSS, unsafe_allow_html=True)
+
+
+def render_voca_card(day: str, no: int, word: str, meaning: str, hide_mode: str, reason: str = "") -> None:
+    w_safe = '<span class="masked">••••••</span>' if hide_mode == "단어 숨김" else html.escape(word)
+    m_safe = '<span class="masked">••••••</span>' if hide_mode == "뜻 숨김" else html.escape(meaning)
+    d_safe = html.escape(day)
+    cls = "voca-card suspect" if reason else "voca-card"
+    badge = f'<span class="suspect-badge">{html.escape(reason)}</span>' if reason else ""
+    card_html = (
+        f'<div class="{cls}">'
+        f'<div class="voca-meta"><span>{d_safe} · #{int(no)}</span>{badge}</div>'
+        f'<div class="voca-word">{w_safe}</div>'
+        f'<div class="voca-meaning">{m_safe}</div>'
+        f"</div>"
+    )
+    st.markdown(card_html, unsafe_allow_html=True)
+
+
+def render_quiz_card(idx: int, day: str, no: int, mode: str, prompt: str) -> None:
+    quiz_html = (
+        '<div class="quiz-card">'
+        f'<div class="quiz-tag">Q{int(idx)} · {html.escape(day)} #{int(no)} · {html.escape(mode)}</div>'
+        f'<div class="quiz-prompt">{html.escape(prompt)}</div>'
+        "</div>"
+    )
+    st.markdown(quiz_html, unsafe_allow_html=True)
 
 
 def normalize_day_name(day_str: str) -> str:
@@ -492,15 +412,13 @@ suspect_total = sum(
     if (not it.get("reviewed")) and check_suspicious(it["word"], it["meaning"])
 )
 
-st.markdown(
-    f"""
-    <div class="app-header">
-        <div class="app-title">VOCA</div>
-        <div class="app-sub">{total_words}단어 · 오답 {wrong_total} · 의심 {suspect_total}</div>
-    </div>
-    """,
-    unsafe_allow_html=True,
+header_html = (
+    '<div class="app-header">'
+    '<div class="app-title">VOCA</div>'
+    f'<div class="app-sub">{total_words}단어 · 오답 {wrong_total} · 의심 {suspect_total}</div>'
+    "</div>"
 )
+st.markdown(header_html, unsafe_allow_html=True)
 
 with st.sidebar:
     st.markdown("**저장소**")
@@ -558,24 +476,7 @@ with tab_study:
                 items_view.append((d, idx, it, reason))
 
         for d, idx, it, reason in items_view:
-            word_html = '<span class="masked">••••••</span>' if hide_mode == "단어 숨김" else it["word"]
-            meaning_html = '<span class="masked">••••••</span>' if hide_mode == "뜻 숨김" else it["meaning"]
-            card_cls = "voca-card suspect" if reason else "voca-card"
-            badge_html = f'<span class="suspect-badge">{reason}</span>' if reason else ""
-
-            st.markdown(
-                f"""
-                <div class="{card_cls}">
-                    <div class="voca-meta">
-                        <span>{d} · #{it['no']}</span>
-                        {badge_html}
-                    </div>
-                    <div class="voca-word">{word_html}</div>
-                    <div class="voca-meaning">{meaning_html}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            render_voca_card(d, it["no"], it["word"], it["meaning"], hide_mode, reason)
 
             if reason:
                 b1, b2, b3 = st.columns(3)
@@ -693,15 +594,7 @@ with tab_quiz:
             with st.form("quiz_form"):
                 answers = {}
                 for i, it in enumerate(items, start=1):
-                    st.markdown(
-                        f"""
-                        <div class="quiz-card">
-                            <div class="quiz-tag">Q{i} · {it['day']} #{it['no']} · {it['mode']}</div>
-                            <div class="quiz-prompt">{it['prompt']}</div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
+                    render_quiz_card(i, it["day"], it["no"], it["mode"], it["prompt"])
                     if q_type == "객관식":
                         answers[i] = st.radio(f"q_{i}", it["options"], index=None, label_visibility="collapsed", key=f"a_{i}")
                     else:
