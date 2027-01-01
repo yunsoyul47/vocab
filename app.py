@@ -61,13 +61,8 @@ html, body, [class*="css"] {
     padding-right: 0.9rem !important;
 }
 
-/* 헤더 숨김/정리 */
-header[data-testid="stHeader"] {
-    background: transparent;
-}
-#MainMenu, footer {
-    visibility: hidden;
-}
+header[data-testid="stHeader"] { background: transparent; }
+#MainMenu, footer { visibility: hidden; }
 
 .app-header {
     display: flex;
@@ -88,7 +83,6 @@ header[data-testid="stHeader"] {
     font-weight: 600;
 }
 
-/* 탭 스타일 (세그먼트 컨트롤 느낌) */
 .stTabs [data-baseweb="tab-list"] {
     gap: 6px;
     background: #f1f5f9;
@@ -108,32 +102,24 @@ header[data-testid="stHeader"] {
     box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
-/* 단어 카드 */
 .voca-card {
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 16px;
     padding: 14px 16px;
-    margin-bottom: 10px;
+    margin-bottom: 8px;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-}
-.voca-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 4px;
 }
 .voca-meta {
     font-size: 0.74rem;
     font-weight: 700;
     color: #64748b;
-    letter-spacing: 0.02em;
+    margin-bottom: 4px;
 }
 .voca-word {
     font-size: 1.18rem;
     font-weight: 800;
     color: #0f172a;
-    letter-spacing: -0.01em;
 }
 .voca-meaning {
     font-size: 0.95rem;
@@ -147,7 +133,6 @@ header[data-testid="stHeader"] {
     user-select: none;
 }
 
-/* 시험 문제 카드 */
 .quiz-card {
     background: #ffffff;
     border: 1px solid #e2e8f0;
@@ -168,25 +153,18 @@ header[data-testid="stHeader"] {
     line-height: 1.35;
 }
 
-/* 터치 친화 버튼 */
 .stButton > button, .stFormSubmitButton > button {
-    min-height: 46px;
+    min-height: 44px;
     border-radius: 12px;
     font-weight: 700;
 }
 
 @media (prefers-color-scheme: dark) {
     .app-title, .voca-word, .quiz-prompt { color: #f8fafc; }
-    .voca-card, .quiz-card {
-        background: #111827;
-        border-color: #1f2937;
-    }
+    .voca-card, .quiz-card { background: #111827; border-color: #1f2937; }
     .voca-meaning { color: #cbd5e1; }
     .stTabs [data-baseweb="tab-list"] { background: #1e293b; }
-    .stTabs [aria-selected="true"] {
-        background: #0f172a !important;
-        color: #f8fafc !important;
-    }
+    .stTabs [aria-selected="true"] { background: #0f172a !important; color: #f8fafc !important; }
 }
 </style>
 """
@@ -296,11 +274,12 @@ def csv_text_to_vocab(csv_text: str, source: str) -> Tuple[bool, str, Dict[str, 
 
 
 def merge_vocab(base: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
+    """DAY가 다르면 중복 허용. 같은 DAY 내에서만 word/no 기준으로 업데이트·추가."""
     result = {"source": incoming.get("source") or base.get("source", "My Vocab"), "days": {}}
     all_days = sorted(set(base.get("days", {}).keys()) | set(incoming.get("days", {}).keys()))
     for day in all_days:
-        base_items = list(base.get("days", {}).get(day, []))
-        in_items = list(incoming.get("days", {}).get(day, []))
+        base_items = [dict(it) for it in base.get("days", {}).get(day, [])]
+        in_items = incoming.get("days", {}).get(day, [])
         by_word = {it["word"].lower(): i for i, it in enumerate(base_items)}
         by_no = {it["no"]: i for i, it in enumerate(base_items)}
 
@@ -328,7 +307,7 @@ def merge_vocab(base: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any
                     }
                 )
             else:
-                base_items.append(new_it)
+                base_items.append(dict(new_it))
                 by_word[w_key] = len(base_items) - 1
                 by_no[new_it["no"]] = len(base_items) - 1
 
@@ -393,15 +372,59 @@ def commit_to_github(vocab: Dict[str, Any], msg: str = "Update vocab.json") -> T
     return (True, "GitHub 반영 완료") if put.status_code in (200, 201) else (False, f"반영 실패 ({put.status_code})")
 
 
-def toggle_flag(day: str, no: int, field: str) -> None:
+def toggle_flag(day: str, idx: int, field: str) -> None:
     vocab = st.session_state.vocab
-    for it in vocab.get("days", {}).get(day, []):
-        if it["no"] == no:
-            it[field] = not bool(it.get(field, False))
-            break
+    items = vocab.get("days", {}).get(day, [])
+    if 0 <= idx < len(items):
+        items[idx][field] = not bool(items[idx].get(field, False))
+        save_vocab_local(vocab, make_backup=False)
+        if has_github and st.session_state.get("auto_push", False):
+            commit_to_github(vocab, f"Toggle {field}")
+
+
+def update_word_item(
+    old_day: str,
+    old_idx: int,
+    new_day_raw: str,
+    new_no: int,
+    new_word: str,
+    new_meaning: str,
+    important: bool,
+    wrong: bool,
+) -> Tuple[bool, str]:
+    word = new_word.strip()
+    meaning = new_meaning.strip()
+    if not word or not meaning:
+        return False, "단어와 뜻을 입력하세요."
+
+    vocab = st.session_state.vocab
+    days = vocab.setdefault("days", {})
+    old_items = days.get(old_day, [])
+    if not (0 <= old_idx < len(old_items)):
+        return False, "항목을 찾을 수 없습니다."
+
+    save_vocab_local(vocab, make_backup=True)
+    old_items.pop(old_idx)
+    if not old_items:
+        days.pop(old_day, None)
+
+    new_day = normalize_day_name(new_day_raw)
+    days.setdefault(new_day, []).append(
+        {
+            "no": int(new_no),
+            "word": word,
+            "meaning": meaning,
+            "important": bool(important),
+            "wrong": bool(wrong),
+        }
+    )
+    days[new_day] = sorted(days[new_day], key=lambda x: (x["no"], x["word"].lower()))
+    vocab["days"] = dict(sorted(days.items()))
     save_vocab_local(vocab, make_backup=False)
+
     if has_github and st.session_state.get("auto_push", False):
-        commit_to_github(vocab, f"Toggle {field}")
+        commit_to_github(vocab, f"Edit {new_day} #{new_no}")
+    return True, "저장됨"
 
 
 # ---------------------------------------------------------------------------
@@ -436,6 +459,7 @@ with st.sidebar:
     else:
         st.caption("로컬 저장 모드")
 
+
 def persist_vocab(new_vocab: Dict[str, Any], backup: bool = True, msg: str = "Update vocab.json") -> None:
     save_vocab_local(new_vocab, make_backup=backup)
     st.session_state.vocab = new_vocab
@@ -443,13 +467,14 @@ def persist_vocab(new_vocab: Dict[str, Any], backup: bool = True, msg: str = "Up
         ok, res = commit_to_github(new_vocab, msg)
         st.toast(res)
 
+
 # ---------------------------------------------------------------------------
 # 탭
 # ---------------------------------------------------------------------------
 tab_study, tab_quiz, tab_manage = st.tabs(["단어장", "시험", "관리"])
 
 # ---------------------------------------------------------------------------
-# TAB 1: 단어장 (모바일 카드형)
+# TAB 1: 단어장
 # ---------------------------------------------------------------------------
 with tab_study:
     days_list = list(vocab.get("days", {}).keys())
@@ -470,7 +495,7 @@ with tab_study:
 
         items_view = []
         for d in (days_list if selected_day == "전체" else [selected_day]):
-            for it in vocab["days"].get(d, []):
+            for idx, it in enumerate(vocab["days"].get(d, [])):
                 if filter_flag == "중요만" and not it.get("important"):
                     continue
                 if filter_flag == "오답만" and not it.get("wrong"):
@@ -479,33 +504,45 @@ with tab_study:
                     q = search_q.strip().lower()
                     if q not in it["word"].lower() and q not in it["meaning"].lower():
                         continue
-                items_view.append((d, it))
+                items_view.append((d, idx, it))
 
-        for d, it in items_view:
+        for d, idx, it in items_view:
             word_html = '<span class="masked">••••••</span>' if hide_mode == "단어 숨김" else it["word"]
             meaning_html = '<span class="masked">••••••</span>' if hide_mode == "뜻 숨김" else it["meaning"]
 
             st.markdown(
                 f"""
                 <div class="voca-card">
-                    <div class="voca-top">
-                        <span class="voca-meta">{d} · #{it['no']}</span>
-                    </div>
+                    <div class="voca-meta">{d} · #{it['no']}</div>
                     <div class="voca-word">{word_html}</div>
                     <div class="voca-meaning">{meaning_html}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
-            b1, b2 = st.columns(2)
+            b1, b2, b3 = st.columns(3)
             star_label = "★ 중요" if it.get("important") else "☆ 중요"
             wrong_label = "✕ 오답" if it.get("wrong") else "○ 오답"
-            if b1.button(star_label, key=f"imp_{d}_{it['no']}", use_container_width=True):
-                toggle_flag(d, it["no"], "important")
+            if b1.button(star_label, key=f"imp_{d}_{idx}", use_container_width=True):
+                toggle_flag(d, idx, "important")
                 st.rerun()
-            if b2.button(wrong_label, key=f"wrg_{d}_{it['no']}", use_container_width=True):
-                toggle_flag(d, it["no"], "wrong")
+            if b2.button(wrong_label, key=f"wrg_{d}_{idx}", use_container_width=True):
+                toggle_flag(d, idx, "wrong")
                 st.rerun()
+            with b3.popover("수정", use_container_width=True):
+                with st.form(f"edit_form_{d}_{idx}"):
+                    ed_day = st.text_input("DAY", value=d)
+                    ed_no = st.number_input("번호", min_value=1, value=int(it["no"]), step=1)
+                    ed_word = st.text_input("영단어", value=it["word"])
+                    ed_meaning = st.text_input("뜻", value=it["meaning"])
+                    ed_imp = st.checkbox("중요", value=bool(it.get("important", False)))
+                    ed_wrg = st.checkbox("오답", value=bool(it.get("wrong", False)))
+                    if st.form_submit_button("저장", type="primary", use_container_width=True):
+                        ok, msg = update_word_item(d, idx, ed_day, int(ed_no), ed_word, ed_meaning, ed_imp, ed_wrg)
+                        if ok:
+                            st.rerun()
+                        else:
+                            st.error(msg)
 
 # ---------------------------------------------------------------------------
 # TAB 2: 시험
@@ -610,17 +647,18 @@ with tab_quiz:
                     if ok:
                         correct += 1
                     else:
-                        wrong_keys.add((it["day"], it["no"]))
-                    rows.append({"문항": i, "단어": it["word"], "뜻": it["meaning"], "내 답": u, "결과": "O" if ok else "X"})
+                        wrong_keys.add((it["day"], it["no"], it["word"]))
+                    rows.append({"문항": i, "DAY": it["day"], "단어": it["word"], "뜻": it["meaning"], "내 답": u, "결과": "O" if ok else "X"})
 
                 st.metric("점수", f"{correct} / {len(items)}", f"{round(correct / len(items) * 100, 1)}%")
                 st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
 
                 if wrong_keys:
-                    df_full = vocab_to_dataframe(vocab)
-                    for d, n in wrong_keys:
-                        df_full.loc[(df_full["day"] == d) & (df_full["no"] == n), "wrong"] = True
-                    persist_vocab(dataframe_to_vocab(df_full, vocab.get("source", "My Vocab")), backup=False, msg="Save wrong words")
+                    for d, n, w in wrong_keys:
+                        for it in vocab.get("days", {}).get(d, []):
+                            if it["no"] == n and it["word"] == w:
+                                it["wrong"] = True
+                    persist_vocab(vocab, backup=False, msg="Save wrong words")
 
 # ---------------------------------------------------------------------------
 # TAB 3: 관리
