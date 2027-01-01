@@ -196,11 +196,16 @@ def vocab_to_dataframe(vocab: Dict[str, Any]) -> pd.DataFrame:
 def dataframe_to_vocab(df: pd.DataFrame, source: str) -> Dict[str, Any]:
     days: Dict[str, List[Dict[str, Any]]] = {}
     for _, row in df.iterrows():
-        word = str(row.get("word", "")).strip()
-        meaning = str(row.get("meaning", "")).strip()
-        if not word or not meaning:
+        raw_word = row.get("word")
+        raw_meaning = row.get("meaning")
+        if pd.isna(raw_word) or pd.isna(raw_meaning):
             continue
-        day_key = normalize_day_name(row.get("day", "DAY 01"))
+        word = str(raw_word).strip()
+        meaning = str(raw_meaning).strip()
+        if not word or not meaning or word.lower() == "nan" or meaning.lower() == "nan":
+            continue
+        raw_day = row.get("day", "DAY 01")
+        day_key = normalize_day_name("DAY 01" if pd.isna(raw_day) else raw_day)
         try:
             no = int(row.get("no", 1))
         except Exception:
@@ -686,9 +691,45 @@ with tab_manage:
                 st.rerun()
 
     st.divider()
-    edit_df = st.data_editor(vocab_to_dataframe(vocab), num_rows="dynamic", hide_index=True, use_container_width=True)
-    if st.button("편집 저장", use_container_width=True):
-        updated = dataframe_to_vocab(edit_df, source_name)
+    base_df = vocab_to_dataframe(vocab).copy()
+    base_df["word"] = base_df["word"].fillna("").astype(str)
+    base_df["meaning"] = base_df["meaning"].fillna("").astype(str)
+    base_df.insert(0, "삭제", False)
+
+    edit_df = st.data_editor(
+        base_df,
+        num_rows="dynamic",
+        hide_index=True,
+        use_container_width=True,
+        column_config={
+            "삭제": st.column_config.CheckboxColumn("삭제", default=False),
+            "day": "DAY",
+            "no": st.column_config.NumberColumn("번호", min_value=1, step=1),
+            "word": "영단어",
+            "meaning": "뜻",
+            "important": st.column_config.CheckboxColumn("중요"),
+            "wrong": st.column_config.CheckboxColumn("오답"),
+            "reviewed": st.column_config.CheckboxColumn("확인"),
+        },
+        key="manage_table_editor",
+    )
+
+    ecol1, ecol2 = st.columns(2)
+    if ecol1.button("선택 삭제", use_container_width=True):
+        del_mask = edit_df["삭제"].fillna(False).astype(bool)
+        kept_df = edit_df[~del_mask].drop(columns=["삭제"])
+        updated = dataframe_to_vocab(kept_df, source_name)
+        ok, msg, norm = validate_and_normalize_schema(updated)
+        if ok:
+            persist_vocab(norm, backup=True, msg=f"Delete {int(del_mask.sum())} rows")
+            st.success(f"{int(del_mask.sum())}개 삭제 완료")
+            st.rerun()
+        else:
+            st.error(msg)
+
+    if ecol2.button("편집 저장", type="primary", use_container_width=True):
+        kept_df = edit_df.drop(columns=["삭제"], errors="ignore")
+        updated = dataframe_to_vocab(kept_df, source_name)
         ok, msg, norm = validate_and_normalize_schema(updated)
         if ok:
             persist_vocab(norm, backup=True, msg="Edit vocab")
